@@ -62,6 +62,8 @@ void Interface::init(int fileSize, int channels, const Settings& settings, PlayS
 	startPotImmediate = settings.startPotImmediate;
 	startCVImmediate = settings.startCVImmediate;
 
+	softMode = (settings.tunerMode == TUNER_MODE_SOFT);
+
 	setChannelCount(channels);
 
 	playState = state;
@@ -81,7 +83,7 @@ uint16_t Interface::update() {
 	// If we're in pitch mode, update the root controls, otherwise update the start controls
 	uint16_t startChanged = pitchMode ? updateRootControls() : updateStartControls();
 
-	changes = updateChannelControls();  // set changes bitmap to value of channelChanged
+	changes = softMode ? updateSoftStation() : updateChannelControls();  // set changes bitmap to value of channelChanged
 	changes |= startChanged;   // bitwise OR to combine changes and startChanged into changes
 	changes |= updateButton(); // bitwise OR to combine changes and updateButton into changes
 
@@ -125,6 +127,39 @@ uint16_t Interface::updateChannelControls() {
 	}
 
     return channelChanged;
+}
+
+float Interface::readAverage(int pin) {
+	int32_t total = 0;
+	for(int i = 0; i < SAMPLEAVERAGE; i++) {
+		total += analogRead(pin);
+	}
+	return (float) total / SAMPLEAVERAGE;
+}
+
+// Soft tuner mode: STATION pot + CV give a continuous position between stations.
+// Averaging plus a one-pole low-pass gives finer than 10-bit resolution and keeps
+// ADC noise from audibly wobbling the balance between two stations.
+// Never reports CHANNEL_CHANGED; the audio engine follows stationPosition directly.
+uint16_t Interface::updateSoftStation() {
+	float raw = (readAverage(CHAN_POT_PIN) + readAverage(CHAN_CV_PIN)) / (float)(ADC_MAX_VALUE - 1);
+	if(raw > 1.0f) raw = 1.0f;
+	float maxPos = channelCount > 1 ? channelCount - 1 : 0;
+	float target = raw * maxPos;
+
+	uint32_t now = micros();
+	if(softFirstRead) {
+		stationPosition = target;
+		softFirstRead = false;
+	} else {
+		float dt = (now - softLastMicros) * 1e-6f;
+		float alpha = 1.0f - expf(-dt / SOFT_SMOOTH_SECONDS);
+		stationPosition += (target - stationPosition) * alpha;
+	}
+	softLastMicros = now;
+	if(stationPosition > maxPos) stationPosition = maxPos;
+	if(stationPosition < 0) stationPosition = 0;
+	return 0;
 }
 
 uint16_t Interface::updateStartControls() {

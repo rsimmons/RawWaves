@@ -100,6 +100,15 @@ void Settings::read() {
 	if(anyAudioFiles || pitchMode) {
 		hardSwap = true;
 	}
+
+	// Soft tuner mode is only implemented for normal-speed playback.
+	if(tunerMode > TUNER_MODE_SOFT) tunerMode = TUNER_MODE_SHARP;
+	if(tunerMode == TUNER_MODE_SOFT && pitchMode) {
+		D(Serial.println("Soft tuner mode not available with pitchMode. Using sharp."););
+		tunerMode = TUNER_MODE_SHARP;
+	}
+	if(deadBand > 90) deadBand = 90;
+	if(fadeMode > FADE_MODE_LINEAR) fadeMode = FADE_MODE_CONSTANT_POWER;
 }
 
 void Settings::drumMode() {
@@ -220,6 +229,15 @@ void Settings::applySetting(String settingName, String settingValue) {
 		case hash("quantisenotepot"):
 		case hash("quantizerootpot"): // falling through again
 			quantiseRootPot = toBoolean(settingValue);
+			break;
+		case hash("tunermode"):
+			tunerMode = settingValue.toInt();
+			break;
+		case hash("deadband"):
+			deadBand = constrain(settingValue.toInt(), 0, 90);
+			break;
+		case hash("fademode"):
+			fadeMode = settingValue.toInt();
 			break;
 		default:
 			// do something else

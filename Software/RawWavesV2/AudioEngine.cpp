@@ -2,6 +2,7 @@
 #include "Arduino.h"
 
 #include "RawWaves.h"
+#include "AnalogInput.h" // ADC_MAX_VALUE
 
 #ifdef DEBUG_ENGINE
 #define D(x) x
@@ -20,6 +21,18 @@ void AudioEngine::init(Settings& config) {
 
 	mixer.gain(0, 1.0);
 	mixer.gain(1, 1.0);
+
+	softMode = (settings->tunerMode == TUNER_MODE_SOFT);
+	if(softMode) {
+		// Stations behave like a radio: files always loop and keep "playing" in the background.
+		playRaw1.loopPlayback(true);
+		playRaw2.loopPlayback(true);
+		voices[0] = { &playRaw1, &ramp1, -1, false };
+		voices[1] = { &playRaw2, &ramp2, -1, false };
+		ramp1.setTarget(0.0f);
+		ramp2.setTarget(0.0f);
+		clockOrigin = millis();
+	}
 
 	error = false;
 }
@@ -66,6 +79,15 @@ void AudioEngine::swap() {
 }
 
 boolean AudioEngine::update() {
+
+	if(softMode) {
+		// Both players run continuously; softUpdate() manages them.
+		if(playRaw1.errors > MAX_ERRORS || playRaw2.errors > MAX_ERRORS) {
+			D(Serial.println("Player reached max errors."););
+			error = true;
+		}
+		return false;
+	}
 
 	if (currentPlayer->hasFinished()) {
 		if(settings->looping) {
@@ -250,5 +272,102 @@ float AudioEngine::getPeak() {
 		return peak1.read();
 	} else {
 		return 0;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Soft tuner mode
+// ---------------------------------------------------------------------------
+
+void AudioEngine::softSetBank(AudioFileInfo* infos, uint16_t count) {
+	D(Serial.print("AE: Soft bank, files: ");Serial.println(count););
+	softInfos = infos;
+	softCount = count;
+	pairLo = -1;
+	for(int v = 0; v < 2; v++) {
+		voices[v].reposition = true;
+	}
+}
+
+void AudioEngine::softReset(uint32_t start) {
+	D(Serial.print("AE: Soft reset, start ");Serial.println(start););
+	softStart = start;
+	clockOrigin = millis();
+	for(int v = 0; v < 2; v++) {
+		voices[v].reposition = true;
+	}
+}
+
+// Byte offset where this file would be now, if it had been playing since the
+// last reset (starting from the START position). Gives every station its own
+// "broadcast" that carries on while you are tuned elsewhere.
+uint32_t AudioEngine::softPositionFor(AudioFileInfo* info) {
+	uint32_t frameBytes = info->getBytesPerSample() * info->getChannels();
+	uint64_t frames = info->size / frameBytes;
+	if(frames == 0) return 0;
+	uint64_t elapsedMs = (uint32_t)(millis() - clockOrigin);
+	uint64_t frame = (elapsedMs * info->getSampleRate()) / 1000;
+	frame += ((uint64_t)softStart * frames) / ADC_MAX_VALUE;
+	return (uint32_t)((frame % frames) * frameBytes);
+}
+
+void AudioEngine::softUpdate(float position) {
+	if(softInfos == NULL || softCount == 0) return;
+
+	int16_t need[2];
+	float gain[2];
+	int nNeed = SoftTuner::mix(position, softCount, settings->deadBand, settings->fadeMode, pairLo, need, gain);
+
+	// Voices keep stations they already hold; the rest get reassigned.
+	int16_t held[2];
+	for(int v = 0; v < 2; v++) {
+		held[v] = voices[v].reposition ? -1 : voices[v].station;
+	}
+	int assigned[2];
+	SoftTuner::assign(held, need, nNeed, assigned);
+
+	for(int v = 0; v < 2; v++) {
+		SoftVoice& voice = voices[v];
+
+		if(assigned[v] < 0) {
+			// Not needed (single-file bank): fade out and stop.
+			voice.ramp->setTarget(0.0f);
+			if(voice.ramp->current() <= 0.0f && voice.player->isPlaying()) {
+				voice.player->stop();
+			}
+			voice.station = -1;
+			voice.reposition = false;
+			continue;
+		}
+
+		int16_t station = need[assigned[v]];
+		float g = gain[assigned[v]];
+
+		if(voice.station == station && !voice.reposition) {
+			voice.ramp->setTarget(g);
+			continue;
+		}
+
+		// This voice must change file (or seek). Only do it once it is silent,
+		// so the swap can't be heard. Normally it is already silent: a voice is
+		// only reassigned once the knob has passed the station it was playing.
+		voice.ramp->setTarget(0.0f);
+		if(voice.ramp->current() > 0.0f && voice.player->isPlaying()) {
+			continue; // wait for the ramp (one audio block)
+		}
+
+		AudioFileInfo* info = &softInfos[station];
+		info->startPlayFrom = softPositionFor(info);
+		D(
+			Serial.print("AE: Voice ");Serial.print(v);
+			Serial.print(" -> station ");Serial.print(station);
+			Serial.print(" @ ");Serial.println(info->startPlayFrom);
+		);
+		AudioNoInterrupts();
+		voice.player->playFrom(info);
+		AudioInterrupts();
+		voice.station = station;
+		voice.reposition = false;
+		voice.ramp->setTarget(g);
 	}
 }

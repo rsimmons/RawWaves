@@ -216,7 +216,16 @@ void loop() {
 		reBoot(0);
 	}
 
-	if (playState.channelChanged) {
+	if (audioEngine.softMode) {
+		// Soft tuner mode: a bank change (or startup) reloads both voices; the
+		// station position is followed continuously.
+		if (playState.channelChanged) {
+			audioEngine.softSetBank(fileScanner.fileInfos[playState.bank], fileScanner.numFilesInBank[playState.bank]);
+			playState.channelChanged = false;
+			resetLedTimer = 0;
+		}
+		audioEngine.softUpdate(interface.stationPosition);
+	} else if (playState.channelChanged) {
 		D(
 		Serial.print("RW: Going to next channel : ");
 		if(playState.channelChanged) Serial.print("RW: Channel Changed. ");
@@ -278,6 +287,18 @@ void checkInterface() {
 	}
 
 	boolean resetTriggered = changes & RESET_TRIGGERED;
+
+	if (audioEngine.softMode) {
+		// RESET (or an immediate START change) restarts every station's
+		// "broadcast" from the START position.
+		if (resetTriggered || (changes & CHANGE_START_NOW)) {
+			audioEngine.softReset(interface.start);
+		}
+		if (resetTriggered) {
+			resetLedTimer = 0;
+		}
+		return;
+	}
 
 	bool skipToStartPoint = false;
 	bool speedChange = false;

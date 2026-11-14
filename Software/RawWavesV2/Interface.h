@@ -35,6 +35,10 @@
 
 #define SAMPLEAVERAGE   16 	// How many values are read and averaged of pot/CV inputs each interface check.
 
+// Soft tuner mode: time constant of the low-pass filter on the station position.
+// Longer = smoother/less noise, but laggier response to fast CV.
+#define SOFT_SMOOTH_SECONDS 0.015f
+
 class Interface {
 public:
 	boolean quantiseRootCV = true;
@@ -46,6 +50,9 @@ public:
 
 	//boolean buttonHeld = false;
 	unsigned long start = 0;
+
+	// Soft tuner mode: continuous station position, 0 - (channel count - 1).
+	float stationPosition = 0;
 
 	elapsedMillis buttonHoldTime;
 
@@ -87,6 +94,11 @@ private:
 	float rootNoteCVOld = -100;
 
 	uint16_t updateChannelControls();
+	uint16_t updateSoftStation();
+	float readAverage(int pin);
+	boolean softMode = false;
+	boolean softFirstRead = true;
+	uint32_t softLastMicros = 0;
 	uint16_t updateStartControls();
 	uint16_t updateRootControls();
 	boolean pitchMode = false;

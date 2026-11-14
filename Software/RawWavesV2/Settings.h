@@ -14,6 +14,15 @@
 // Use start point from interface
 #define LOOP_MODE_START_POINT 3
 
+// Tuner modes (names follow Radio Music mk2's tunerMode setting)
+// SHARP: classic behaviour, one station at a time, switching with (optional) crossfade.
+// SOFT: the STATION control fades continuously between adjacent stations.
+#define TUNER_MODE_SHARP 0
+#define TUNER_MODE_SOFT 1
+
+// fadeMode values for soft tuner mode (FADE_MODE_CONSTANT_POWER, FADE_MODE_LINEAR)
+#include "SoftTuner.h"
+
 class Settings {
 public:
 	Settings(const char* filename);
@@ -59,6 +68,13 @@ public:
 	boolean hardSwap = false;
 
 	uint8_t loopMode = 0;
+
+	// Soft tuner mode. See SOFT_MODE.md.
+	uint8_t tunerMode = TUNER_MODE_SHARP;
+	// Width of the zone around each station where it plays alone, as a percentage
+	// of the distance between stations (0 - 90). 0 = continuous fading.
+	uint8_t deadBand = 0;
+	uint8_t fadeMode = FADE_MODE_CONSTANT_POWER;
 
 private:
 	const char* _filename;
