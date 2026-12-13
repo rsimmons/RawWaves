@@ -28,6 +28,7 @@
 
 #include "spi_interrupt.h"
 #include "RawWaves.h"
+#include "StallMeter.h" // DIAGNOSTIC
 
 #ifdef DEBUG_PCM_PLAYER
 #define D(x) x
@@ -304,12 +305,14 @@ void SDPlayPCM::update(void) {
 	if (bytesAvailable < bytesRequired) {
 
 		bool bufferReadOk = false;
+		uint32_t stallStart = StallMeter::start(); // DIAGNOSTIC
 		if (bytesRequired
 				< AUDIO_BLOCK_SAMPLES * bytesPerSample * channels) {
 			bufferReadOk = fillBuffer(AUDIO_BLOCK_SAMPLES * bytesPerSample * channels);
 		} else {
 			bufferReadOk = fillBuffer(bytesRequired);
 		}
+		StallMeter::stop(stallStart); // DIAGNOSTIC
 		if (readError || !bufferReadOk) {
 			D(Serial.print("Read error. ");
 			  Serial.println(errors);
