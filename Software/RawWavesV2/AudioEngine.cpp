@@ -68,6 +68,10 @@ void AudioEngine::swap() {
 
 boolean AudioEngine::update() {
 
+	// Read ahead from the SD card (the audio interrupt never touches the card).
+	playRaw1.service();
+	playRaw2.service();
+
 	if (currentPlayer->hasFinished()) {
 		if(settings->looping) {
 			currentPlayer->restart();
@@ -141,20 +145,20 @@ void AudioEngine::changeTo(AudioFileInfo* fileInfo, unsigned long start) {
 		setPlaybackSpeed(currentPlayer->playbackSpeed);
 	}
 
+	// playFrom() opens the file and reads the first few blocks with the audio still running
+	// (the player keeps playing what it had until then), so it stays outside AudioNoInterrupts().
 	if(settings->hardSwap) {
 		// If we allow all audio file types then no crossfades, just hard
 		// cut from one to the next
-		AudioNoInterrupts();
 		currentPlayer->playFrom(currentFileInfo);   // change audio
 		previousPlayer->stop();
-		AudioInterrupts();
 	} else {
 
 		swap();
 
-		AudioNoInterrupts();
 		currentPlayer->playFrom(currentFileInfo);   // change audio
 
+		AudioNoInterrupts();
 		if (settings->crossfade) {
 			// Do a crossfade.
 			D(Serial.print("Crossfade ");Serial.println(settings->crossfadeTime););

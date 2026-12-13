@@ -27,95 +27,64 @@
 #ifndef RMPlaySDraw_h_
 #define RMPlaySDraw_h_
 
-//#include "core_pins.h"
 #include <Arduino.h>
 #include <AudioStream.h>
 #include <SD.h>
 #include "AudioFileInfo.h"
+#include "ReadAhead.h"
 
-// Audio system AUDIO_BLOCK_SAMPLES is 128 and runs at 44k 16bit
-// This means we need 2 BLOCKS of bytes for a block 44k 16
-// 3 for 44k 24bit
-// 6.54 for 96k 24bit
-// TODO : Use 2 buffers. 1 for multiples of 44k and 1 for multiples of 48k
-// If there is a reasonable buffer size which is byte aligned at 48k
-// e.g. an 836 byte buffer would have enough samples to fill 3 blocks for 48/16 -> 44/16
-// NOTE : Make sure this is a factor of 2 AND 3 otherwise 24-bit samples will be split
-// across the buffer boundary and that will make things go wrong.
-#define AUDIOBUFSIZE (AUDIO_BLOCK_SAMPLES * 27)
+// Read-ahead ring per player, in RAM2 (DMAMEM). A multiple of ReadAhead::ALIGN.
+// Holds 1.74 s of 44.1k 16-bit mono, 0.53 s of 48k 24-bit stereo or 96k 24-bit mono, and
+// 0.11 s at the fastest rate the player can be asked for (96k 16-bit stereo at 3.56x pitch).
+#define READ_AHEAD_BYTES (ReadAhead::ALIGN * 100)
 
+// Plays a raw or WAV file from the SD card. The card is read only from the main loop
+// (service(), and the start/seek calls); the audio interrupt (update()) only takes samples
+// from a read-ahead buffer, so a slow card read no longer interrupts the audio. See ReadAhead.h.
 // reference: https://www.pjrc.com/teensy/td_libs_AudioNewObjects.html
 class SDPlayPCM: public AudioStream {
 public:
-	SDPlayPCM(void) : AudioStream(0, NULL) { begin(); }	
+	SDPlayPCM(void) : AudioStream(0, NULL) { begin(); }
 	void begin(void);
+	// Start, seek and restart read the first few blocks before they return, while whatever
+	// this player was playing carries on. Playback then switches over between two blocks.
 	bool playFrom(AudioFileInfo* info);
-	bool hasFinished(void) { return finished; }
+	bool hasFinished(void) { return stream.hasFinished(); }
 	void restart();
-	bool isPlaying(void) { return playing; }
+	bool isPlaying(void) { return stream.isLive(); }
 	void stop(void);
 	void loopPlayback(bool loop);
 
 	bool skipTo(uint32_t dataOffset);
 	float offset(void);
 
+	// Call from the main loop as often as possible: keeps the read-ahead buffer topped up.
+	void service(void);
+	// Audio blocks played as silence because the buffer ran dry (the card was too slow for too long).
+	uint32_t underruns(void) { return stream.underruns(); }
+
 	virtual void update(void);
 
 	uint8_t playerID = 0;
 
-	volatile bool readError = false;
 	volatile float playbackSpeed = 1.0;
 
-	volatile uint16_t bufferFills = 0;
-	volatile uint16_t updates = 0;
-	volatile uint16_t errors = 0;
+	volatile uint16_t bufferFills = 0; // card reads
+	volatile uint16_t updates = 0;     // audio blocks played
+	volatile uint16_t errors = 0;      // card errors
 
 	File rawfile;
-	volatile bool inUpdate = false;
-	volatile bool updateRequired = false;
 
 private:
-	bool changeFileTo(AudioFileInfo* info, bool closeFirst);
+	bool start(uint32_t dataPosition);
 
-	bool fillBuffer(int32_t requiredBytes);
-	void fastFillBuffer();
-	void debugHeader();
-	uint32_t fileAvailable();
-
-	// audioBuffer is a ring buffer
-	unsigned char audioBuffer[AUDIOBUFSIZE];
-
-	// Speed to play different SRs at normal speed.
-	// 44100 is 1.0
-	volatile float sampleRateSpeed = 1.0;
-	// Playing speed independent of sample rate.
-	// 1.0 is always original speed
-	volatile float speed = 1.0;
-	volatile bool playing;
-	volatile bool finished;
-	volatile bool looping;
-	volatile int bytesPerSample = 2;
-	volatile int32_t bytesAvailable = 0;
-	volatile int32_t readPositionInBytes = 0;
-	volatile uint32_t bufferFillPosition = 0;
-
+	ReadAhead stream;
+	ReadAhead::Format format;
 	String filename;
-	uint32_t dataSize = 0;
-	uint32_t dataOffset = 0;
-	uint16_t channels = 1;
 
-	int32_t bytesLeftInFile = 0;
-
-	uint32_t l0 = 0;
-	uint32_t lowSamplePos = 0;
-	uint32_t bytesUsed = 0;
-	uint16_t spaceLeftInBuffer = 0;
-	int32_t bytesRequired = 0;
-	int32_t read = 0;
-
-//	// Fixed point phase. 5 bit integer 11 bit fractional
-//	// This is phase in samples, not bytes.
-//	uint32_t phaseIncrement = 0;
+	// After a card error, retry once per audio block, as the old player did.
+	bool errorWait = false;
+	uint16_t errorAtUpdate = 0;
 };
 
 #endif
