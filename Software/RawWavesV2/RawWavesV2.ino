@@ -50,6 +50,7 @@
 		// #include "Settings.h"
 		// #include "AnalogInput.h"
 #include "PlayState.h"
+#include "StallMeter.h" // DIAGNOSTIC
 
 #ifdef DEBUG
 #define D(x) x
@@ -244,10 +245,10 @@ void updateInterfaceAndDisplay() {
 		ledControl.showReset(1); // Reset LED is on continuously when in bank change mode..
 		ledControl.multi(playState.bank);
 	} else {
-		ledControl.showReset(resetLedTimer < FLASHTIME); // Illuminate the reset LED until the timer runs out
-		if (settings.showMeter) {
-			peakMeter();
-		}
+		// DIAGNOSTIC: read-ahead stall meter instead of the peak meter (see StallMeter.h)
+		const uint32_t underruns = audioEngine.playRaw1.underruns() + audioEngine.playRaw2.underruns();
+		ledControl.showReset(resetLedTimer < FLASHTIME || StallMeter::underrunLed(underruns));
+		ledControl.multi(StallMeter::ledBits());
 	}
 }
 

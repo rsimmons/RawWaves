@@ -27,6 +27,7 @@
 #include "SDPlayPCM.h"
 
 #include "RawWaves.h"
+#include "StallMeter.h" // DIAGNOSTIC
 
 #ifdef DEBUG_PCM_PLAYER
 #define D(x) x
@@ -42,7 +43,12 @@ static uint8_t ringsUsed = 0;
 // What ReadAhead needs from a file.
 struct SdReader {
 	File& file;
-	int read(void* buf, uint32_t n) { return file.read(buf, n); }
+	int read(void* buf, uint32_t n) {
+		const uint32_t t = StallMeter::start(); // DIAGNOSTIC
+		const int got = file.read(buf, n);
+		StallMeter::stop(t, n); // DIAGNOSTIC
+		return got;
+	}
 	bool seek(uint32_t pos) { return file.seek(pos); }
 };
 
